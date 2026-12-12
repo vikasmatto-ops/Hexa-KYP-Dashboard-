@@ -260,6 +260,8 @@ function parseASPData(rows) {
       dodRaw:          (r[idx['DOD']] || '').trim(),
       doaParsed:       parseDate(r[idx['DOA']]),
       dodParsed:       parseDate(r[idx['DOD']]),
+      doneDate:        parseDate(r[idx['Discharge Done Date (By Insurance)']]),
+      deductionComponents: Object.fromEntries(['Hospital Discount','Non Payable Amount','Tariff Deduction','Proportionate Deductions','Reasonable Charges Deduction','Co-pay'].map(k=>[k,parseAmount(r[idx[k]])])),
       hospitalName:    (r[idx['Hospital Name']] || '').trim(),
       city,
       cityBucket,
@@ -298,6 +300,7 @@ async function fetchCSV(url) {
 function enrichHospitals() {
   const byHosp = {};
   DATA.aspCases.forEach(c => {
+    if(c.linkStatus!=='matched') return;
     const key = c.hospitalName.toLowerCase().trim();
     if (!byHosp[key]) byHosp[key] = [];
     byHosp[key].push(c);
@@ -366,48 +369,7 @@ function scoreHospitals() {
 // If Sheet 1 says "No" but ASP data shows cases for that hospital + insurer/TPA,
 // auto-mark as Yes (with a flag) so coverage % reflects actual operating reality
 function crossCheckEmpanelment() {
-  const byHosp = {};
-  DATA.aspCases.forEach(c => {
-    const key = c.hospitalName.toLowerCase().trim();
-    if (!byHosp[key]) byHosp[key] = [];
-    byHosp[key].push(c);
-  });
-
-  DATA.hospitals.forEach(h => {
-    const key  = h.hospitalName.toLowerCase().trim();
-    const hc   = byHosp[key] || [];
-    h.empanelmentFlags = {};
-
-    // INSURER auto-fill — OPTION C: skip if explicitly marked "No"
-    DATA.insurerNames.forEach(ins => {
-      // Skip if explicitly marked Yes (already true) or No (manual depanel)
-      if (h.insurer[ins] || h.insurerRaw[ins] === 'No') return;
-      // Only auto-fill blank cells from ASP data
-      const insLower = ins.toLowerCase().trim();
-      const found = hc.some(c => {
-        const cIns = c.insuranceName.toLowerCase().trim();
-        return cIns === insLower;
-      });
-      if (found) {
-        h.insurer[ins] = true;
-        h.empanelmentFlags[ins] = 'insurer';
-      }
-    });
-
-    // TPA auto-fill — OPTION C: skip if explicitly marked "No"
-    DATA.tpaNames.forEach(tpa => {
-      if (h.tpa[tpa] || h.tpaRaw[tpa] === 'No') return;
-      const tpaLower = tpa.toLowerCase().trim();
-      const found = hc.some(c => {
-        const cTpa = c.tpaName.toLowerCase().trim();
-        return cTpa === tpaLower;
-      });
-      if (found) {
-        h.tpa[tpa] = true;
-        h.empanelmentFlags[tpa] = 'tpa';
-      }
-    });
-  });
+  DATA.hospitals.forEach(h=>{h.empanelmentFlags=HEXA_INTEL.flags(h);});
 }
 
 // ── Main refresh ──────────────────────────────────────────
@@ -421,9 +383,10 @@ async function refreshData() {
     ]);
     DATA.hospitals = parseHospitalNetwork(s1);
     DATA.aspCases  = parseASPData(s2);
+    HEXA_INTEL.link(DATA.hospitals, DATA.aspCases);
     enrichHospitals();
-    scoreHospitals();
     crossCheckEmpanelment();
+    scoreHospitals();
     trackHistory(DATA.hospitals);
     DATA.lastUpdated = new Date();
     DATA.isLoading   = false;
@@ -476,7 +439,7 @@ function getProceduresForCategory(category) {
 
 // ── Recommendation engine ─────────────────────────────────
 function getRecommendations({ city, insurer, tpa, category, procedure, topN = 5 }) {
-  let cases = DATA.aspCases;
+  let cases = DATA.aspCases.filter(c=>c.linkStatus==='matched');
   if (city)      cases = cases.filter(c => c.city === city);
   if (insurer)   cases = cases.filter(c => c.insuranceName === insurer);
   if (tpa)       cases = cases.filter(c => c.tpaName === tpa);

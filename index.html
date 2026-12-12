@@ -8,6 +8,7 @@
 <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&family=DM+Mono:wght@400;500&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="styles.css?v=36">
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+<link rel="stylesheet" href="intelligence.css?v=20261212-intel1">
 </head>
 <body>
 <div class="layout">
@@ -26,6 +27,7 @@
     <div class="sb-item" id="nav-page2" onclick="showPage('page2')"><span class="sb-icon">📊</span> ASP Analytics</div>
     <div class="sb-item" id="nav-page3" onclick="showPage('page3')"><span class="sb-icon">🗺️</span> Coverage Map</div>
     <div class="sb-item" id="nav-page4" onclick="showPage('page4')"><span class="sb-icon">📈</span> Insights</div>
+    <div class="sb-item" id="nav-page-intelligence" onclick="showPage('page-intelligence')"><span class="sb-icon">📋</span> Network Intelligence</div>
     <a class="sb-item" href="kyp-lookup/index.html" target="_blank" rel="noopener" style="text-decoration:none;"><span class="sb-icon">🔎</span> KYP Lookup</a>
   </nav>
   <div class="sb-footer">
@@ -274,6 +276,7 @@
   </div>
 </div>
 
+<div class="page-content" id="page-intelligence"></div>
 <div class="page-content" id="page4">
 
   <div id="p4-headline" style="margin-bottom:16px;"></div>
@@ -326,8 +329,9 @@
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
 <script src="pincodes.js?v=36"></script>
 <script src="config.js?v=36"></script>
-<script src="data.js?v=36"></script>
-<script src="page1.js?v=36"></script>
+<script src="data.js?v=20261212-intel1"></script>
+<script src="intelligence.js?v=20261212-intel1"></script>
+<script src="page1.js?v=20261212-intel1"></script>
 <script src="page2.js?v=36"></script>
 <script src="page3.js?v=36"></script>
 <script src="page4.js?v=36"></script>
@@ -338,7 +342,7 @@ function showPage(id){
   document.querySelectorAll('.page-content').forEach(p=>p.classList.remove('active'));
   document.getElementById('nav-'+id)?.classList.add('active');
   document.getElementById(id).classList.add('active');
-  const titles={page1:'Hospital Network',page2:'ASP Analytics',page3:'Coverage Map',page4:'Insights'};
+  const titles={page1:'Hospital Network',page2:'ASP Analytics',page3:'Coverage Map',page4:'Insights','page-intelligence':'Network Intelligence'};
   document.getElementById('topbar-title').textContent=titles[id]||'';
   if(id==='page3'&&window.PAGE3){
     setTimeout(()=>{
@@ -360,7 +364,7 @@ function updateLiveInfo(){
     document.getElementById('loading-overlay').style.display='none';
     updateLiveInfo();
     onDataRefresh(updateLiveInfo);
-    PAGE1.init();PAGE2.init();PAGE3.init();PAGE4.init();
+    PAGE1.init();PAGE2.init();PAGE3.init();PAGE4.init();HEXA_INTEL_UI.init();
     startAutoRefresh();
     document.getElementById('refresh-btn')?.addEventListener('click', async () => {
       const icon = document.getElementById('refresh-icon');

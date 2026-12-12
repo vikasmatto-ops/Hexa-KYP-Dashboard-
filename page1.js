@@ -75,8 +75,7 @@ const PAGE1 = (() => {
       return true;
     });
     if(F.tier)list=list.filter(h=>h.tier===F.tier);
-    if(F.insurer)list=list.filter(h=>h.insurer[F.insurer]===true);
-    if(F.tpa)list=list.filter(h=>h.tpa[F.tpa]===true);
+    if(F.insurer||F.tpa)list=list.filter(h=>HEXA_INTEL.panel(h,F.insurer,F.tpa).eligible);
     if(F.search){const q=F.search.toLowerCase();list=list.filter(h=>h.hospitalName.toLowerCase().includes(q)||h.area.toLowerCase().includes(q));}
     return list;
   }
@@ -90,7 +89,8 @@ const PAGE1 = (() => {
     tbody.innerHTML=slice.map(h=>{
       const cov=calcCov(h);
       const flags=Object.keys(h.empanelmentFlags||{}).length;
-      const flagH=flags?`<span class="flag-badge">⚑${flags}</span>`:'';
+      const inferred=(F.insurer||F.tpa)&&HEXA_INTEL.panel(h,F.insurer,F.tpa).inferred;
+      const flagH=(inferred||flags)?`<span class="flag-badge" title="Recent exact-pair evidence; verify current panel">${inferred?'Empanelled*':`⚑${flags}`}</span>`:'';
       const tierH=h.tier?`<span class="tier-badge tier-${h.tier.toLowerCase()}">${h.tier}</span>`:'';
       const zc=CONFIG.ZONE_COLORS?.[h.zone]||'#9ca3af';
       return`<tr class="hospital-row" data-hospital="${esc(h.hospitalName)}">
@@ -186,6 +186,13 @@ const PAGE1 = (() => {
       <div style="font-size:10px;font-weight:700;color:var(--text3);text-transform:uppercase;letter-spacing:.5px;margin:12px 0 8px;">Insurer Empanelment</div>
       ${empIns.map(([name,val])=>`<div class="dp-row"><span style="color:var(--text2);font-size:11px;">${esc(name)}</span>${val?`<span class="dp-yes">Yes</span>`:`<span class="dp-no">—</span>`}</div>`).join('')}`;
 
+    const recentPairs=new Map();
+    for(const c of HEXA_INTEL.evidence(h,'','')){
+      const e=HEXA_INTEL.panel(h,c.insuranceName,c.tpaName);
+      const k=JSON.stringify([c.insuranceName,c.tpaName]);
+      if(e.inferred&&!recentPairs.has(k))recentPairs.set(k,{c,e});
+    }
+    if(recentPairs.size) document.getElementById('detail-right').insertAdjacentHTML('afterbegin',`<div class="hi-star"><strong>Empanelled* — recent exact combinations</strong><p>Sheet 1 is unchanged. Verify current panel before sharing.</p>${[...recentPairs.values()].map(({c,e})=>`<p><b>${esc(c.insuranceName)} / ${esc(c.tpaName)}</b><br>Sheet: ${esc(e.i)} / ${esc(e.t)}<br>IPD ${esc(c.ipdId)} · ${esc(fmtHistDate((c.doneDate||c.dodParsed).toISOString()))}</p>`).join('')}</div>`);
     document.getElementById('detail-overlay').classList.add('open');
   }
 
@@ -208,10 +215,7 @@ const PAGE1 = (() => {
       histGroups.get(k).count++;
     });
     const networkRows=name=>DATA.hospitals.filter(h=>same(h.hospitalName,name));
-    const isEligible=h=>h.activeStatus==='Active'
-      && (!city||same(h.city,city))
-      && (!insurer||h.insurer?.[insurer]===true && h.insurerRaw?.[insurer]!=='No')
-      && (!needTpa||h.tpa?.[tpa]===true && h.tpaRaw?.[tpa]!=='No');
+    const isEligible=h=>(!city||same(h.city,city))&&HEXA_INTEL.panel(h,insurer,tpa).eligible;
     const activeEligible=new Map();
     DATA.hospitals.filter(isEligible).forEach(h=>activeEligible.set(String(h.hospitalName).trim().toLowerCase(),h));
     const histList=[...histGroups.values()].sort((a,b)=>b.count-a.count);
@@ -233,7 +237,7 @@ const PAGE1 = (() => {
     return `<div style="background:var(--amber-lt);border-left:4px solid var(--amber);border-radius:6px;padding:14px 16px;font-size:13px;color:#92400e;">
       <strong>⚠ ${header}</strong>
       <div style="font-size:12px;margin-top:5px;">${esc(desc||'Selected filters')}</div>
-      <div style="margin-top:8px;font-size:12px;"><b>Current network eligibility:</b> ${activeEligible.size} Active hospital${activeEligible.size===1?'':'s'} marked Yes for the chosen insurer${needTpa?' and TPA':''}. Historical cases alone do not confirm current cashless eligibility.</div>
+      <div style="margin-top:8px;font-size:12px;"><b>Current network eligibility:</b> ${activeEligible.size} Active hospital${activeEligible.size===1?'':'s'} with official or recent exact-pair evidence for the chosen payer filters. Empanelled* is not confirmation of current cashless eligibility.</div>
       ${excluded.length?`<div style="margin-top:10px;font-weight:700;font-size:12px;">Historical hospitals excluded from recommendation:</div>
         <div style="margin-top:4px;display:grid;gap:5px;">${excluded.slice(0,8).map(x=>`<div style="background:rgba(255,255,255,.65);border:1px solid #f6d68d;border-radius:6px;padding:7px 9px;display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;">
           <span>${esc(x.name)} · <b>${x.count} case${x.count===1?'':'s'}</b></span>
@@ -250,7 +254,7 @@ const PAGE1 = (() => {
     const el=document.getElementById('sf-rec-results');if(!el)return;
     if(!city&&!insurer&&!tpa&&!category&&!procedure){el.innerHTML='<div style="color:var(--text3);font-size:13px;">Select at least one filter.</div>';return;}
     // STRICT filtering — no relaxation + Active hospitals + current empanelment check
-    let recs=getRecommendations({city,insurer,tpa,category,procedure,topN:100});
+    let recs=getRecommendations({city,insurer,tpa,category,procedure,topN:Infinity});
     // Build hospital lookup for status + empanelment
     // A hospital can have multiple network rows. Never let the last row silently override an earlier valid one.
     const hospLookup={};
@@ -260,9 +264,7 @@ const PAGE1 = (() => {
     });
     // In-House / Self is a claim-processing channel, not a network TPA.
     const requireTpaEmpanelment = !!tpa && tpa.trim().toLowerCase() !== 'in-house / self';
-    const eligibleNetworkRow=h=>h && h.activeStatus==='Active'
-      && (!insurer || (h.insurer[insurer]===true && h.insurerRaw?.[insurer]!=='No'))
-      && (!requireTpaEmpanelment || (h.tpa[tpa]===true && h.tpaRaw?.[tpa]!=='No'));
+    const eligibleNetworkRow=h=>h && HEXA_INTEL.panel(h,insurer,tpa).eligible;
     const getNetworkRows=name=>hospLookup[name.toLowerCase().trim()]||[];
     const hasNetworkConflict=(rows,selected)=>rows.length>1 && rows.some(h=>
       h.activeStatus!==selected.activeStatus
@@ -282,6 +284,7 @@ const PAGE1 = (() => {
         const networkRows=getNetworkRows(r.hospitalName);
         const hNet=networkRows.find(eligibleNetworkRow);
         const networkConflict=hNet && hasNetworkConflict(networkRows,hNet);
+        const panelEvidence=hNet?HEXA_INTEL.panel(hNet,insurer,tpa):null;
         const isBest=i===0;
         // Find the last case matching the filter combo for IPD/Lead
         const lastCaseDetails=findLastCaseDetails(r.hospitalName,{city,insurer,tpa,category,procedure});
@@ -294,6 +297,7 @@ const PAGE1 = (() => {
             ${hNet?`<span style="font-size:11px;color:${isBest?'rgba(255,255,255,.75)':(hNet.activeStatus==='Active'?'var(--green)':'var(--red)')};font-weight:600;">${hNet.activeStatus}</span>`:''}
           </div>
           ${lastCaseDetails?`<div style="font-size:10px;font-family:var(--mono);padding:6px 8px;border-radius:6px;background:${isBest?'rgba(0,0,0,.2)':'rgba(0,0,0,.03)'};color:${isBest?'rgba(255,255,255,.85)':'var(--text2)'};border:1px dashed ${isBest?'rgba(255,255,255,.2)':'var(--border)'};">📋 Last case: IPD <strong>${esc(lastCaseDetails.ipdId)}</strong> · Lead <strong>${esc(lastCaseDetails.leadId)}</strong></div>`:''}
+          ${panelEvidence?.inferred?`<div class="hi-star">Empanelled* · recent cashless evidence<br>Sheet: ${esc(panelEvidence.i)} / ${esc(panelEvidence.t)} · ${esc(panelEvidence.ev[0].insuranceName)} / ${esc(panelEvidence.ev[0].tpaName)} · IPD ${esc(panelEvidence.ev[0].ipdId)} · ${esc(fmtHistDate((panelEvidence.ev[0].doneDate||panelEvidence.ev[0].dodParsed).toISOString()))} · Verify before sharing</div>`:''}
           ${networkConflict?`<div style="margin-top:7px;font-size:10px;font-weight:700;color:${isBest?'#fff':'#b45309'};">⚠ Conflicting network entries — verify cashless status</div>`:''}
         </div>`;
       }).join('')}
@@ -307,8 +311,7 @@ const PAGE1 = (() => {
     const origin=(window.PINCODES||{})[pin];
     if(!origin){el.innerHTML=`<div style="color:var(--amber);font-size:13px;">Pincode ${pin} not found. Try a nearby pincode.</div>`;return;}
     let hospitals=DATA.hospitals.filter(h=>h.activeStatus==='Active');
-    if(ins)hospitals=hospitals.filter(h=>h.insurer[ins]===true);
-    if(tpa)hospitals=hospitals.filter(h=>h.tpa[tpa]===true);
+    if(ins||tpa)hospitals=hospitals.filter(h=>HEXA_INTEL.panel(h,ins,tpa).eligible);
     const withDist=hospitals.map(h=>{const dest=(window.PINCODES||{})[h.pinCode];const dist=dest?haversine(origin.lat,origin.lng,dest.lat,dest.lng):9999;return{...h,_dist:dist};}).sort((a,b)=>a._dist-b._dist).slice(0,20);
     const covMax=DATA.insurerNames.length+DATA.tpaNames.length||1;
     el.innerHTML=`<div style="font-size:12px;color:var(--text3);margin-bottom:10px;">Patient pincode: <strong style="color:var(--text);">${pin}</strong></div>`+
@@ -317,7 +320,7 @@ const PAGE1 = (() => {
       const medal=i===0?'🥇':i===1?'🥈':i===2?'🥉':'';
       return`<div class="finder-result" data-hospital="${esc(h.hospitalName)}">
         <div class="finder-dist">${h._dist<9999?h._dist.toFixed(1)+'km':'—'}</div>
-        <div style="flex:1;"><div class="finder-hosp">${medal} ${esc(h.hospitalName)}</div><div class="finder-meta">${cityLabel(h.city)} • ${esc(h.area)}</div><div style="font-size:11px;color:var(--text2);margin-top:2px;">Coverage: ${cov}%</div></div>
+        <div style="flex:1;"><div class="finder-hosp">${medal} ${esc(h.hospitalName)} ${HEXA_INTEL.panel(h,ins,tpa).inferred?'<span class="hi-star">Empanelled* — verify</span>':''}</div><div class="finder-meta">${cityLabel(h.city)} • ${esc(h.area)}</div><div style="font-size:11px;color:var(--text2);margin-top:2px;">Coverage: ${cov}%</div></div>
         <span class="status-badge status-active">Active</span>
       </div>`;
     }).join('');
